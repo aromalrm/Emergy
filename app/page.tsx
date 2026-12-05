@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { encode } from "uqr";
 import { BadgeCard, Sticker, WalletCard, useBadgeArt } from "@/components/CardFace";
 import { Cross, Icon } from "@/components/Icon";
 import { Lanyard } from "@/components/Lanyard";
@@ -9,6 +10,9 @@ import { ICONS, ICON_IDS } from "@/lib/icons";
 import { BLOOD, MAX, THEMES, decodeCard, emptyCard, encodeCard, type Card, type Contact, type ThemeId } from "@/lib/card";
 
 type Format = "badge" | "wallet" | "sticker";
+const DENSE_VERSION = 12;
+const DENSE_WARNING =
+  "This card has a lot of text, so the QR code prints with very small squares and may be hard to scan, most of all on the sticker. Shorten the health details to make it easier to scan.";
 const FORMATS: [Format, string][] = [["badge", "Badge"], ["wallet", "Wallet card"], ["sticker", "Sticker"]];
 const FORMAT_HELP: Record<Format, string> = {
   badge: "For a lanyard or bag tag. Print, cut out both sides and glue them back to back.",
@@ -40,7 +44,8 @@ export default function Maker() {
     img.onload = () => setPhoto(img);
     img.src = URL.createObjectURL(file);
   };
-  const [code, setCode] = useState("");
+  const [packed, setPacked] = useState<{ code: string; card: Card | null }>({ code: "", card: null });
+  const code = packed.code;
   const [sampleCode, setSampleCode] = useState("");
   useEffect(() => {
     encodeCard(SAMPLE).then(setSampleCode);
@@ -88,13 +93,17 @@ export default function Maker() {
   // pack the card into the link whenever it changes (the latest change wins)
   useEffect(() => {
     let live = true;
-    encodeCard(card).then((c) => live && setCode(c));
+    encodeCard(card).then((c) => live && setPacked({ code: c, card }));
     return () => {
       live = false;
     };
   }, [card]);
 
   const url = code && origin ? `${origin}/c#${code}` : ""; // what the QR holds, on this server
+  // More text means a denser QR. From version 12 (65 squares across) the 40 mm sticker's squares drop below ~0.33 mm,
+  // which many phone cameras struggle with, so say so while there is still time to shorten the card.
+  const qrVersion = useMemo(() => (url ? (encode(url, { ecc: "M", border: 0 }).size - 17) / 4 : 0), [url]);
+  const dense = qrVersion >= DENSE_VERSION;
   const previewUrl = url;
   const set = <K extends keyof Card>(k: K, v: Card[K]) => setCard((c) => ({ ...c, [k]: v }));
   const setContact = (i: number, k: keyof Contact, v: string) =>
@@ -147,6 +156,19 @@ export default function Maker() {
   };
 
   const art = useBadgeArt(card, url, photo); // drawn once, used by the preview and the print sheet
+  // The link and the badge pictures are made a moment after each edit. Print only once both match the form,
+  // or the printed QR could still hold the card as it was before the last change.
+  const upToDate = packed.card === card && art?.card === card && art.url === url && art.photo === photo;
+  // The badge's new pictures also need to finish loading into the print sheet before the browser prints it.
+  const [printWanted, setPrintWanted] = useState(false);
+  const printSheet = useRef<HTMLDivElement>(null);
+  const printAll = () => setPrintWanted(true);
+  useEffect(() => {
+    if (!printWanted || !upToDate) return;
+    setPrintWanted(false);
+    const imgs = Array.from(printSheet.current?.querySelectorAll("img") ?? []);
+    Promise.all(imgs.map((img) => img.decode().catch(() => {}))).then(() => print());
+  }, [printWanted, upToDate]);
   const mine = card.name.trim() !== "";
   const heroCard = mine ? card : SAMPLE;
   const heroUrl = mine ? url : sampleCode && origin ? `${origin}/c#${sampleCode}` : "";
@@ -209,6 +231,7 @@ export default function Maker() {
             <Field label="Medical conditions" optional value={card.conditions} max={MAX.long} onChange={(v) => set("conditions", v)} placeholder="e.g. Asthma" area />
             <Field label="Medicines" optional value={card.medicines} max={MAX.long} onChange={(v) => set("medicines", v)} placeholder="e.g. Inhaler in the front pocket of the bag" area />
             <Field label="Anything else" optional value={card.notes} max={MAX.long} onChange={(v) => set("notes", v)} placeholder="e.g. Speaks Gujarati and English" area />
+            {dense && <p className="field-help warn" role="status">{DENSE_WARNING}</p>}
           </Step>
 
           <Step n={3} title="Who to call" hint="At least one phone number. The first one is printed on the card.">
@@ -311,8 +334,9 @@ export default function Maker() {
             {format === "sticker" && <Sticker card={card} url={url} />}
           </div>
           <p className="field-help center">{FORMAT_HELP[format]}</p>
+          {dense && <p className="field-help warn">{DENSE_WARNING}</p>}
           <div className="actions stack">
-            <button type="button" className="primary" disabled={!ready} onClick={() => print()}>
+            <button type="button" className="primary" disabled={!ready} onClick={printAll}>
               Print all formats
             </button>
             {user ? (
@@ -350,11 +374,11 @@ export default function Maker() {
       {/* phone: always-visible bar */}
       <div className="mobile-bar">
         <button type="button" className="secondary" onClick={() => setSheet(true)}>Preview</button>
-        <button type="button" className="primary" disabled={!ready} onClick={() => print()}>Print</button>
+        <button type="button" className="primary" disabled={!ready} onClick={printAll}>Print</button>
       </div>
 
       {/* what actually prints: every format, real size (hidden on screen) */}
-      <div className="print-sheet" aria-hidden="true">
+      <div className="print-sheet" aria-hidden="true" ref={printSheet}>
         <WalletCard card={card} url={url} />
         <BadgeCard art={art} />
         <div className="stickers">

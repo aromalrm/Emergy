@@ -41,7 +41,8 @@ export function WalletCard({ card, url }: { card: Card; url: string }) {
   );
 }
 
-export type BadgeArt = { front: string; back: string } | null;
+/** `card`, `url` and `photo` say what the pictures were drawn from, so the page can tell when they are out of date. */
+export type BadgeArt = { front: string; back: string; card: Card; url: string; photo: HTMLImageElement | null } | null;
 
 /**
  * Draws the badge's two sides once (lib/badgeArt.ts: the same pictures as the 3D card in the hero) and turns them
@@ -54,7 +55,7 @@ export function useBadgeArt(card: Card, url: string, photo: HTMLImageElement | n
     const id = setTimeout(async () => {
       const [f, b] = await Promise.all([drawBadge(card, url, photo, "front"), drawBadge(card, url, photo, "back")]);
       const toUrl = (c: HTMLCanvasElement) => new Promise<string>((ok) => c.toBlob((blob) => ok(URL.createObjectURL(blob!)), "image/png"));
-      const next = { front: await toUrl(f), back: await toUrl(b) };
+      const next = { front: await toUrl(f), back: await toUrl(b), card, url, photo };
       if (!live) return [next.front, next.back].forEach(URL.revokeObjectURL);
       setArt((prev) => {
         if (prev) [prev.front, prev.back].forEach(URL.revokeObjectURL);
