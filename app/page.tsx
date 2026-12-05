@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BadgeCard, Sticker, WalletCard, useBadgeArt } from "@/components/CardFace";
 import { Cross, Icon } from "@/components/Icon";
 import { Lanyard } from "@/components/Lanyard";
@@ -40,7 +40,8 @@ export default function Maker() {
     img.onload = () => setPhoto(img);
     img.src = URL.createObjectURL(file);
   };
-  const [code, setCode] = useState("");
+  const [packed, setPacked] = useState<{ code: string; card: Card | null }>({ code: "", card: null });
+  const code = packed.code;
   const [sampleCode, setSampleCode] = useState("");
   useEffect(() => {
     encodeCard(SAMPLE).then(setSampleCode);
@@ -88,7 +89,7 @@ export default function Maker() {
   // pack the card into the link whenever it changes (the latest change wins)
   useEffect(() => {
     let live = true;
-    encodeCard(card).then((c) => live && setCode(c));
+    encodeCard(card).then((c) => live && setPacked({ code: c, card }));
     return () => {
       live = false;
     };
@@ -147,6 +148,19 @@ export default function Maker() {
   };
 
   const art = useBadgeArt(card, url, photo); // drawn once, used by the preview and the print sheet
+  // The link and the badge pictures are made a moment after each edit. Print only once both match the form,
+  // or the printed QR could still hold the card as it was before the last change.
+  const upToDate = packed.card === card && art?.card === card && art.url === url && art.photo === photo;
+  // The badge's new pictures also need to finish loading into the print sheet before the browser prints it.
+  const [printWanted, setPrintWanted] = useState(false);
+  const printSheet = useRef<HTMLDivElement>(null);
+  const printAll = () => setPrintWanted(true);
+  useEffect(() => {
+    if (!printWanted || !upToDate) return;
+    setPrintWanted(false);
+    const imgs = Array.from(printSheet.current?.querySelectorAll("img") ?? []);
+    Promise.all(imgs.map((img) => img.decode().catch(() => {}))).then(() => print());
+  }, [printWanted, upToDate]);
   const mine = card.name.trim() !== "";
   const heroCard = mine ? card : SAMPLE;
   const heroUrl = mine ? url : sampleCode && origin ? `${origin}/c#${sampleCode}` : "";
@@ -312,7 +326,7 @@ export default function Maker() {
           </div>
           <p className="field-help center">{FORMAT_HELP[format]}</p>
           <div className="actions stack">
-            <button type="button" className="primary" disabled={!ready} onClick={() => print()}>
+            <button type="button" className="primary" disabled={!ready} onClick={printAll}>
               Print all formats
             </button>
             {user ? (
@@ -350,11 +364,11 @@ export default function Maker() {
       {/* phone: always-visible bar */}
       <div className="mobile-bar">
         <button type="button" className="secondary" onClick={() => setSheet(true)}>Preview</button>
-        <button type="button" className="primary" disabled={!ready} onClick={() => print()}>Print</button>
+        <button type="button" className="primary" disabled={!ready} onClick={printAll}>Print</button>
       </div>
 
       {/* what actually prints: every format, real size (hidden on screen) */}
-      <div className="print-sheet" aria-hidden="true">
+      <div className="print-sheet" aria-hidden="true" ref={printSheet}>
         <WalletCard card={card} url={url} />
         <BadgeCard art={art} />
         <div className="stickers">
